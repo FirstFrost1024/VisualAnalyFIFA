@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>世界杯 3D 折线（按冠军国家分组，可勾选显示）</title>
+<style>
+  /* ===== 全局主题变量（可统一调色） ===== */
+  :root{ --bg:#f7f7f8; --card:#fff; --fg:#111; --muted:#666; --border:#e6e6ea; }
+
+  /* 去掉默认边距、设置字体与背景色 */
+  html,body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial}
+
+  /* 页面居中容器 */
+  .wrap{max-width:1200px;margin:0 auto;padding:16px}
+
+  /* 白色卡片外观 */
+  .panel{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px}
+
+  /* 左右两列布局：左侧筛选（固定宽度），右侧图表（自适应） */
+  .controls{display:grid;grid-template-columns: 360px 1fr;gap:16px;align-items:start}
+
+  /* 图表容器尺寸：Plotly 会自适应这个盒子的宽高 */
+  #chart{width:100%;height:720px}
+
+  /* 左侧筛选器布局 */
+  .filter{display:flex;flex-direction:column;gap:8px}
+  .filter .toolbar{display:flex;gap:8px;align-items:center}
+  .filter input[type="text"]{flex:1;padding:6px 8px;border:1px solid #ddd;border-radius:8px}
+
+  /* 按钮外观 */
+  .btn{padding:6px 10px;border-radius:8px;border:1px solid #dcdce1;background:#fff;cursor:pointer}
+
+  /* 可滚动的国家列表区域 */
+  .list{height:520px;overflow:auto;border:1px solid #eee;border-radius:8px;padding:8px;background:#fafafa}
+  .item{display:flex;align-items:center;gap:8px;padding:4px 2px}
+
+  /* 次要文字 */
+  .hint{color:var(--muted);font-size:12px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>FIFA World Cup · 3D 折线（Year × Attendance × GoalsScored）</h1>
+  <!-- 说明文字：数据源路径、分组字段 -->
+  <p class="hint">数据：<code>WorldCups.csv</code>；分组字段固定为 <b>Winner</b>（冠军国家）。可以勾选要展示的国家。</p>
+
+  <div class="panel">
+    <div class="controls">
+      <!-- ===== 左侧：国家筛选器 ===== -->
+      <div class="filter">
+        <div class="toolbar">
+          <!-- 搜索框：按国家名称子串过滤左侧列表（不改实际数据） -->
+          <input id="search" type="text" placeholder="搜索国家…" />
+          <!-- 全选按钮：把 winners 全部加入 selected 集合 -->
+          <button id="selectAll"  class="btn">全选</button>
+          <!-- 全不选按钮：清空 selected 集合 -->
+          <button id="clearAll"   class="btn">全不选</button>
+        </div>
+        <!-- 勾选列表容器：动态注入 checkbox + label -->
+        <div id="countryList" class="list" aria-label="国家列表（可多选）"></div>
+        <div class="hint">提示：只渲染已勾选的国家。右侧 3D 图可缩放/旋转。</div>
+      </div>
+
+      <!-- ===== 右侧：Plotly 3D 图表区域 ===== -->
+      <div id="chart"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ========= 外部依赖：Plotly、D3、Lodash ========= -->
+<script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<script src="https://cdn.jsdelivr.net/npm/lodash@4.17.21/lodash.min.js"></script>
+
+<script>
+;(() => {
+  /***********************
+   * 1) 配置与工具函数
+   ***********************/
+  const CSV_PATH = '../data/WorldCups.csv';   // CSV 相对路径（注意用正斜杠）
+  const COLORS_JSON_URL = "https://gist.githubusercontent.com/ezzaouia/9c8e85f86c77f5e1dd887e69205cbad7/raw/b68552b070162ee7fa14ba4cb3a120b53fad8ef0/colors.json";
+  // ↑ 外部颜色数组 JSON，用于构造序数颜色比例尺（可换成你自己的颜色列表）
+
+  /**
+   * 将字符串/数字解析为数值类型
+   * - 兼容 1,234,567（逗号千位）和 590.549（点号千位）
+   * - 兼容普通小数（如 123.45）
+   * - 解析失败返回 null（Plotly 会跳过 null）
+   */
+  function toNumber(x){
+    if (x == null) return null;
+    let s = String(x).trim().replace(/,/g,'');     // 去掉逗号千位
+    if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g,''); // 若是纯千位点号格式，则去掉点
+    const v = Number(s);
+    return Number.isFinite(v) ? v : null;
+  }
+
+  /**
+   * Plotly 布局（layout）对象
+   * - 可在此处统一调整轴标题、背景、边距、图例等
+   */
+  function makeLayout(){
+    return {
+      title: '3D 折线：Year × Attendance × GoalsScored', // 图标题
+      autosize: true,                                    // 宽度自适应容器
+      margin: {l:0, r:0, t:60, b:0},                     // 画布边距（像素）
+      scene: {                                           // 3D 场景轴配置
+        xaxis: {title: 'Year', showspikes: true, backgroundcolor:'rgba(0,0,0,0)'},
+        yaxis: {title: 'Attendance', showspikes: true, backgroundcolor:'rgba(0,0,0,0)'},
+        zaxis: {title: 'GoalsScored', showspikes: true, backgroundcolor:'rgba(0,0,0,0)'}
+      },
+      legend: {orientation: 'h', y: -0.08},             // 图例水平放置；y 为相对坐标（-0.08 在下方）
+      paper_bgcolor: 'rgba(0,0,0,0)',                   // 画布背景透明
+      plot_bgcolor: 'rgba(0,0,0,0)'                     // 绘图区背景透明
+    };
+  }
+
+  /***********************
+   * 2) DOM 引用
+   ***********************/
+  const chartEl      = document.querySelector('#chart');        // Plotly 图容器
+  const listEl       = document.querySelector('#countryList');  // 左侧勾选列表容器
+  const searchEl     = document.querySelector('#search');       // 搜索输入框
+  const selectAllBtn = document.querySelector('#selectAll');    // 全选按钮
+  const clearAllBtn  = document.querySelector('#clearAll');     // 全不选按钮
+
+  /***********************
+   * 3) 组件状态（全局变量）
+   ***********************/
+  let colorScale = null;   // d3.scaleOrdinal 颜色比例尺（输入：国家名；输出：颜色）
+  let rows = [];           // 原始 CSV 行数据（每行是一届世界杯）
+  let winners = [];        // 全部冠军国家（唯一、按字母排序）
+  let selected = new Set();// 当前被勾选的国家集合（用于过滤 trace）
+  let filteredNames = [];  // 根据搜索过滤后的国家名（仅用于左侧列表展示）
+
+  /***********************
+   * 4) 加载与初始化
+   ***********************/
+  async function init(){
+    // 4.1 加载颜色数组 → 构造序数比例尺
+    //    颜色数量不够时，比例尺会循环使用
+    const colors = await d3.json(COLORS_JSON_URL);
+    colorScale = d3.scaleOrdinal().range(colors);
+
+    // 4.2 加载 CSV（注意：本地 file:// 打开会跨域，建议用本地静态服务器）
+    rows = await d3.csv(CSV_PATH);
+    // rows 的典型列：Year, Country(主办), Winner, Runners-Up, Third, Fourth, GoalsScored, MatchesPlayed, Attendance ...
+
+    // 4.3 提取冠军国家 Winner 列，去空、去重、排序
+    winners = _.chain(rows)
+      .map(r => String(r.Winner || '').trim()) // 取出冠军国家名
+      .filter(Boolean)                          // 过滤空字符串
+      .uniq()                                   // 去重
+      .sortBy(_.identity)                       // 按字母排序
+      .value();
+
+    // 4.4 默认全部勾选（你也可以改为默认全不选：selected = new Set()）
+    selected = new Set(winners);
+
+    // 4.5 渲染左侧勾选列表（默认显示全部 winners）
+    filteredNames = winners.slice();
+    renderList();
+
+    // 4.6 初次绘图
+    renderChart();
+  }
+
+  /***********************
+   * 5) 渲染国家勾选列表
+   ***********************/
+  function renderList(){
+    listEl.innerHTML = ''; // 清空容器
+
+    // 为 filteredNames 中的每个国家生成一行：checkbox + label
+    filteredNames.forEach(name => {
+      const id = 'ck_' + name.replace(/\s+/g,'_'); // 生成唯一 id（去空格）
+
+      // 外层容器
+      const div = document.createElement('div');
+      div.className = 'item';
+
+      // 复选框
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.id = id;
+      cb.checked = selected.has(name); // 状态同步
+      cb.addEventListener('change', () => {
+        // 勾选变化 → 更新 selected 集合 → 触发重绘
+        if (cb.checked) selected.add(name);
+        else selected.delete(name);
+        renderChart();
+      });
+
+      // 文本标签（点击文字也能切换勾选）
+      const label = document.createElement('label');
+      label.setAttribute('for', id);
+      label.textContent = name;
+
+      // 组合挂载
+      div.appendChild(cb);
+      div.appendChild(label);
+      listEl.appendChild(div);
+    });
+  }
+
+  /**
+   * 搜索过滤：根据输入框关键字过滤左侧列表显示
+   * - 注意：仅影响列表展示，不改变 selected（勾选）集合
+   * - 如果想“搜索后仅保留匹配项的勾选”，可在此处同步调 selected
+   */
+  function applySearch(){
+    const q = searchEl.value.trim().toLowerCase();
+    filteredNames = winners.filter(w => w.toLowerCase().includes(q));
+    renderList();
+  }
+
+  /***********************
+   * 6) 构建 Plotly traces 并绘图
+   ***********************/
+  function buildTraces(){
+    // 6.1 按勾选集合过滤行：只保留 Winner 属于 selected 的数据
+    const usable = rows.filter(r => selected.has(String(r.Winner || '').trim()));
+
+    // 6.2 按 Winner 分组：每个国家一组（一个折线 trace）
+    const group = _.groupBy(usable, r => String(r.Winner).trim());
+
+    // 6.3 生成每个国家的 scatter3d trace
+    const traces = _.chain(group).map((uarray, countryName) => {
+      // 将每行的 Year / Attendance / GoalsScored 解析为数值，并过滤无效点
+      const parsed = uarray.map(d => ({
+        x: toNumber(d.Year),
+        y: toNumber(d.Attendance),
+        z: toNumber(d.GoalsScored),
+        raw: d
+      })).filter(d => d.x != null && d.y != null && d.z != null);
+
+      // 少于 2 个有效点就不画线（避免只有单点的“点线”）
+      if (parsed.length < 2) return null;
+
+      // 为保证线段方向正确，按年份升序排序
+      parsed.sort((a,b) => d3.ascending(a.x, b.x));
+
+      // 返回 Plotly 3D trace：
+      // - type: 'scatter3d' 表示 3D 散点/折线
+      // - mode: 'lines+markers' 同时显示线与点；可改 'lines' 或 'markers'
+      // - line.width: 线宽（像素）
+      // - marker.size: 点大小（像素），建议 3~6；太小不易看见
+      return {
+        name: countryName,                        // 图例名称（国家名）
+        type: 'scatter3d',
+        mode: 'lines+markers',                   // 线 + 点；只线可写 'lines'
+        line: { color: colorScale(countryName), width: 2 }, // 线样式（可调 width）
+        marker:{ color: colorScale(countryName), size: 1, symbol:'circle' }, // 点样式（size 可改大）
+        x: parsed.map(d => d.x),                 // X 轴：年份 Year（数值）
+        y: parsed.map(d => d.y),                 // Y 轴：上座/观众数 Attendance（数值）
+        z: parsed.map(d => d.z),                 // Z 轴：进球数 GoalsScored（数值）
+        hovertemplate: `                         // 悬浮提示模板（不显示默认 <extra>）
+<b>${countryName}</b><br>
+Year: %{x}<br>
+Attendance: %{y:,}<br>
+Goals: %{z}<extra></extra>`
+      };
+    }).compact().value(); // 去掉为 null 的 trace
+
+    if (traces.length === 0) {
+      console.warn('[Plotly] 过滤后没有足够点数的国家可绘制（检查勾选或数据列名）。');
+    }
+    return traces;
+  }
+
+  /**
+   * 渲染 / 更新 Plotly 图表
+   * - 首次调用使用 newPlot（创建），之后用 react（更新）更高效
+   */
+  function renderChart(){
+    const traces = buildTraces();
+    const layout = makeLayout();
+
+    if(!renderChart._plotted){
+      Plotly.newPlot(chartEl, traces, layout, {displaylogo:false,responsive:true});
+      renderChart._plotted = true;
+    }else{
+      Plotly.react(chartEl, traces, layout, {displaylogo:false,responsive:true});
+    }
+  }
+
+  /***********************
+   * 7) 事件绑定（交互）
+   ***********************/
+  searchEl.addEventListener('input', applySearch);             // 搜索 → 过滤左侧列表
+  selectAllBtn.addEventListener('click', () => {               // 全选 → 选中所有国家
+    winners.forEach(w => selected.add(w));
+    renderList(); renderChart();
+  });
+  clearAllBtn.addEventListener('click', () => {                // 全不选 → 清空选择
+    selected.clear();
+    renderList(); renderChart();
+  });
+  window.addEventListener('resize', () => Plotly.Plots.resize(chartEl)); // 窗口尺寸变化 → 自适应
+
+  // 启动：加载数据并初始化 UI
+  init();
+
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>世界杯举办国及其对应届次的进球总数饼图</title>
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <style>
+        body { 
+            margin: 0; 
+            padding: 30px; 
+            font-family: 'Segoe UI', Arial, sans-serif;
+            background-color: #f9f9f9;
+        }
+
+        .tooltip {
+            position: absolute;
+            background: white;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            padding: 10px 12px;
+            box-shadow: 0 3px 10px rgba(0,0,0,0.15);
+            pointer-events: none;
+            opacity: 0;
+            font-size: 14px;
+            transition: opacity 0.2s ease;
+        }
+
+        #filter-container {
+            margin-bottom: 25px;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 20px;
+            align-items: center;
+            padding: 20px;
+            background-color: white;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+            max-width: 1200px;
+        }
+
+        .filter-group {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .filter-group label {
+            font-size: 15px;
+            color: #333;
+            font-weight: 500;
+        }
+
+        .filter-group select,
+        .filter-group input {
+            padding: 8px 12px;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            font-size: 14px;
+            color: #555;
+            background-color: white;
+            transition: all 0.2s ease;
+        }
+
+        .range-inputs {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .range-inputs input {
+            width: 80px;
+        }
+
+        .range-separator {
+            color: #999;
+        }
+
+        .filter-group select {
+            appearance: none;
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23666' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+            background-repeat: no-repeat;
+            background-position: right 12px center;
+            padding-right: 35px;
+            min-width: 180px;
+        }
+
+        .filter-group select:hover,
+        .filter-group input:hover {
+            border-color: #999;
+        }
+
+        .filter-group select:focus,
+        .filter-group input:focus {
+            outline: none;
+            border-color: #4d90fe;
+            box-shadow: 0 0 0 2px rgba(77, 144, 254, 0.2);
+        }
+
+        #chart-container {
+            background-color: white;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.08);
+            padding: 20px;
+        }
+
+        .filter-help {
+            font-size: 12px;
+            color: #666;
+            margin-left: 8px;
+        }
+    </style>
+</head>
+<body>
+    <div id="filter-container">
+        <div class="filter-group">
+            <label for="country-filter">筛选国家：</label>
+            <select id="country-filter">
+                <option value="all">全部国家</option>
+                <!-- 国家选项将通过JS动态生成 -->
+            </select>
+        </div>
+        <div class="filter-group">
+            <label for="goals-filter">快速筛选进球数：</label>
+            <select id="goals-filter">
+                <option value="all">全部</option>
+                <option value="0-100">0-100</option>
+                <option value="100+">100以上</option>
+            </select>
+        </div>
+        <div class="filter-group" id="custom-goals-filter">
+            <label>自定义进球数范围：</label>
+            <div class="range-inputs">
+                <input type="number" id="min-goals" placeholder="最小" min="0">
+                <span class="range-separator">-</span>
+                <input type="number" id="max-goals" placeholder="最大">
+            </div>
+            <span class="filter-help">留空表示不限制</span>
+        </div>
+        <div class="filter-group" id="custom-year-filter">
+            <label>自定义年份范围：</label>
+            <div class="range-inputs">
+                <input type="number" id="min-year" placeholder="起始年" min="1930" max="2026">
+                <span class="range-separator">-</span>
+                <input type="number" id="max-year" placeholder="结束年" min="1930" max="2026">
+            </div>
+            <span class="filter-help">如1930-2000</span>
+        </div>
+    </div>
+    <div id="chart-container">
+        <svg id="chart" width="800" height="800"></svg>
+    </div>
+    <div class="tooltip" id="tooltip"></div>
+
+    <script>
+        // 带国家名称的完整数据
+        const data = [
+            { "year": 1930, "value": 70, "country": "乌拉圭" },
+            { "year": 1934, "value": 70, "country": "意大利" },
+            { "year": 1938, "value": 84, "country": "法国" },
+            { "year": 1950, "value": 88, "country": "巴西" },
+            { "year": 1954, "value": 140, "country": "瑞士" },
+            { "year": 1958, "value": 126, "country": "瑞典" },
+            { "year": 1962, "value": 89, "country": "智利" },
+            { "year": 1966, "value": 89, "country": "英格兰" },
+            { "year": 1970, "value": 95, "country": "墨西哥" },
+            { "year": 1974, "value": 97, "country": "联邦德国" },
+            { "year": 1978, "value": 102, "country": "阿根廷" },
+            { "year": 1982, "value": 146, "country": "西班牙" },
+            { "year": 1986, "value": 132, "country": "墨西哥" },
+            { "year": 1990, "value": 115, "country": "意大利" },
+            { "year": 1994, "value": 141, "country": "美国" },
+            { "year": 1998, "value": 171, "country": "法国" },
+            { "year": 2002, "value": 161, "country": "韩国，日本" },
+            { "year": 2006, "value": 147, "country": "德国" },
+            { "year": 2010, "value": 145, "country": "南非" },
+            { "year": 2014, "value": 171, "country": "巴西" },
+            { "year": 2018, "value": 168, "country": "俄罗斯" }
+        ];
+
+        const svg = d3.select("#chart");
+        const width = +svg.attr("width");
+        const height = +svg.attr("height");
+        const radius = Math.min(width, height) / 2;
+
+        // 生成所有唯一国家的列表，用于下拉框选项
+        const allCountries = ["all", ...new Set(data.map(d => d.country))];
+        d3.select("#country-filter")
+            .selectAll("option")
+            .data(allCountries)
+            .enter()
+            .append("option")
+            .attr("value", d => d)
+            .text(d => d);
+
+        // 绘制饼图的函数，接收过滤后的数据
+        function drawPieChart(filteredData) {
+            // 清空原有图表
+            svg.selectAll("g").remove();
+
+            // 如果没有符合条件的数据，显示提示信息
+            if (filteredData.length === 0) {
+                svg.append("text")
+                    .attr("x", width / 2)
+                    .attr("y", height / 2)
+                    .attr("text-anchor", "middle")
+                    .attr("font-size", 16)
+                    .text("没有符合条件的数据");
+                return;
+            }
+
+            const pie = d3.pie()
+                .value(d => d.value === 0 ? 0.1 : d.value)
+                .sort(null);
+            const pieData = pie(filteredData);
+
+            const arc = d3.arc()
+                .innerRadius(0)
+                .outerRadius(radius);
+
+            const arcsGroup = svg.append("g")
+                .attr("transform", `translate(${radius}, ${radius})`);
+
+            // 绘制扇形
+            arcsGroup.selectAll("path")
+                .data(pieData)
+                .enter()
+                .append("path")
+                .attr("d", arc)
+                .attr("fill", (d, i) => {
+                    const colors = [
+                        "#c0392b", "#e74c3c", "#e67e22", "#f39c12", "#f9c64f", 
+                        "#fde3a7", "#feffc3", "#d9f0a3", "#a9dfbf", "#7ed6df", 
+                        "#48dbfb", "#3498db", "#2980b9", "#2c3e50", "#34495e", 
+                        "#1abc9c", "#16a085", "#2ecc71", "#27ae60", "#3498db", 
+                        "#2980b9"
+                    ];
+                    return colors[i % colors.length];
+                })
+                .attr("stroke", "white")
+                .attr("stroke-width", 1)
+                .on("mouseover", (event, d) => {
+                    const tooltip = d3.select("#tooltip");
+                    tooltip.html(`
+                        <div><strong>年份：</strong>${d.data.year}</div>
+                        <div><strong>进球数：</strong>${d.data.value}</div>
+                        <div><strong>举办国家：</strong>${d.data.country}</div>
+                    `)
+                    .style("opacity", 1)
+                    .style("left", (event.pageX + 10) + "px")
+                    .style("top", (event.pageY - 28) + "px");
+                })
+                .on("mousemove", (event) => {
+                    d3.select("#tooltip")
+                        .style("left", (event.pageX + 10) + "px")
+                        .style("top", (event.pageY - 28) + "px");
+                })
+                .on("mouseout", () => {
+                    d3.select("#tooltip").style("opacity", 0);
+                });
+
+            // 添加文字标签
+            arcsGroup.selectAll("text")
+                .data(pieData)
+                .enter()
+                .append("text")
+                .attr("transform", d => `translate(${arc.centroid(d)})`)
+                .attr("text-anchor", "middle")
+                .attr("dominant-baseline", "middle")
+                .attr("font-size", 12)
+                .text(d => {
+                    const datum = d.data;
+                    if (datum.value !== 0) {
+                        return `${datum.year}\n${datum.value}`;
+                    }
+                    return "";
+                });
+        }
+
+        // 根据筛选条件过滤数据
+        function filterData() {
+            const selectedCountry = d3.select("#country-filter").property("value");
+            const selectedGoals = d3.select("#goals-filter").property("value");
+            const minGoals = d3.select("#min-goals").property("value") ? Number(d3.select("#min-goals").property("value")) : null;
+            const maxGoals = d3.select("#max-goals").property("value") ? Number(d3.select("#max-goals").property("value")) : null;
+            const minYear = d3.select("#min-year").property("value") ? Number(d3.select("#min-year").property("value")) : null;
+            const maxYear = d3.select("#max-year").property("value") ? Number(d3.select("#max-year").property("value")) : null;
+            
+            let filteredData = [...data];
+            
+            // 国家筛选
+            if (selectedCountry !== "all") {
+                filteredData = filteredData.filter(d => d.country === selectedCountry);
+            }
+            
+            // 快速进球数筛选（优先级低于自定义范围）
+            if (selectedGoals === "0-100" && !minGoals && !maxGoals) {
+                filteredData = filteredData.filter(d => d.value >= 0 && d.value <= 100);
+            } else if (selectedGoals === "100+" && !minGoals && !maxGoals) {
+                filteredData = filteredData.filter(d => d.value > 100);
+            }
+            
+            // 自定义进球数范围筛选（优先级高于快速筛选）
+            if (minGoals !== null) {
+                filteredData = filteredData.filter(d => d.value >= minGoals);
+            }
+            if (maxGoals !== null) {
+                filteredData = filteredData.filter(d => d.value <= maxGoals);
+            }
+
+            // 自定义年份范围筛选
+            if (minYear !== null) {
+                filteredData = filteredData.filter(d => d.year >= minYear);
+            }
+            if (maxYear !== null) {
+                filteredData = filteredData.filter(d => d.year <= maxYear);
+            }
+            
+            return filteredData;
+        }
+
+        // 当筛选条件变化时重新绘制图表
+        function handleFilterChange() {
+            const filteredData = filterData();
+            drawPieChart(filteredData);
+        }
+
+        // 初始化绘制全部数据的饼图
+        drawPieChart(data);
+
+        // 监听所有筛选框的变化事件
+        d3.select("#country-filter").on("change", handleFilterChange);
+        d3.select("#goals-filter").on("change", handleFilterChange);
+        d3.select("#min-goals").on("input", handleFilterChange);
+        d3.select("#max-goals").on("input", handleFilterChange);
+        d3.select("#min-year").on("input", handleFilterChange);
+        d3.select("#max-year").on("input", handleFilterChange);
+    </script>
+</body>
+</html>

@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<!-- 指定文档类型为 HTML5，帮助浏览器以标准模式解析 -->
+<meta charset="utf-8" />
+<!-- 设置页面字符编码为 UTF-8，保证中文不乱码 -->
+<title>World Cup Winners – Bar Chart Race (D3 v7)</title>
+<!-- 浏览器标签上的标题，用于展示页面标题 -->
+<style>
+  /* ========================
+     基础主题与样式（CSS）
+     ======================== */
+  :root {
+    --bg: #0f172a;        /* 背景主色（深色主题） */
+    --panel: #111827;     /* 容器面板背景 */
+    --grid: #33415555;    /* 坐标轴与网格线颜色（含透明度） */
+    --text: #e5e7eb;      /* 文字颜色 */
+    --muted: #94a3b8;     /* 次要文字颜色 */
+    --accent: #38bdf8;    /* 强调色（高亮） */
+  }
+  html, body {
+    height: 100%;              /* 页面充满视口高度 */
+    margin: 0;                 /* 去掉默认外边距 */
+    background: radial-gradient(1200px 700px at 20% -10%, #1e293b 0, #0b1220 50%, #04070d 100%) no-repeat, var(--bg);
+    /* 背景由径向渐变 + 实色叠加组成 */
+    color: var(--text);        /* 全局文字颜色 */
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial, "Noto Sans", "Apple Color Emoji", "Segoe UI Emoji";
+    /* 字体回退方案 */
+  }
+  .container{
+    max-width: 1100px;         /* 容器最大宽度 */
+    margin: 28px auto;         /* 上下外边距 28px，水平居中 */
+    padding: 20px 22px;        /* 内边距 */
+    background: linear-gradient(180deg, #0b1220aa, #0b1220aa), radial-gradient(400px 180px at 60% -40%, #1f243455, transparent 60%);
+    /* 面板背景（叠加渐变层） */
+    border-radius: 18px;       /* 圆角 */
+    box-shadow: 0 10px 30px #00000055, inset 0 1px 0 #ffffff10; /* 外阴影+内高光 */
+    border: 2px solid #ffffff13; /* 页面边框 */
+  }
+  h1 { margin: 0 0 8px; font-size: 20px; font-weight: 700; color: #dbeafe; }
+  p.tip { margin: 4px 0 14px; color: var(--muted); font-size: 13px }
+  svg { width: 100%; height: auto; display: block; background: transparent; }
+  .axis line, .axis path { stroke: var(--grid); }   /* 坐标轴线颜色 */
+  .axis text { fill: var(--muted); font-size: 12px; } /* 坐标轴文本样式 */
+  .label { font-size: 12px; fill: var(--text); font-weight: 600; } /* 条形内部左侧国家名 */
+  .value { font-size: 12px; fill: var(--muted); }                 /* 条形右侧数值 */
+  .ticker { font-size: 56px; font-weight: 800; fill: #e2e8f0; text-anchor: end; opacity: 0.9; }
+  /* 右上角大号年份 */
+  .subtitle { font-size: 13px; fill: var(--muted); }
+  .badge {
+    display: inline-block; font-size: 12px; color: #0b1220; background: #93c5fd;
+    padding: 2px 8px; border-radius: 999px; margin-left: 6px; font-weight: 700;
+  }
+  .legend { font-size: 12px; fill: var(--muted); }
+</style>
+
+<div class="container">
+  <!-- 主容器，承载标题、提示语、SVG 图表与副标题 -->
+  <h1>FIFA World Cup Winners <span class="badge">Bar Chart Race</span></h1>
+  <!-- 页面标题，右侧使用 badge 做一个“Bar Chart Race”标签 -->
+  <p class="tip">将 <code>WorldCups.csv</code> 与 <code>WorldCupPlayers.csv</code> 放在此 HTML 同目录后打开。
+     CSV 字段：<code>Year, Winner</code>；球员表用于演示 <code>LeagueCountry/League</code> 提取与映射。</p>
+  <!-- 引导说明，告诉用户如何放置 CSV 文件以及字段含义 -->
+  <svg id="chart" viewBox="0 0 960 560" role="img" aria-label="World Cup Winners Bar Chart Race"></svg>
+  <!-- SVG 画布，使用 viewBox 便于自适应缩放，添加可访问性属性 -->
+  <p class="subtitle" id="subtitle"></p>
+  <!-- 副标题（在脚本中填充内容） -->
+</div>
+
+<!-- 引入 D3 v7 库（官方 CDN） -->
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<script>
+(async function () {
+  // 立即执行的异步函数，便于使用 await 读取 CSV 等异步资源
+
+  // ------------------ 可调参数 ------------------
+  const width = 960, height = 560;                                       // 画布尺寸（与 viewBox 对齐）
+  const margin = {top: 60, right: 140, bottom: 40, left: 180};           // 内边距（留给坐标轴、标签）
+  const duration = 1500;              // 每年过渡时长 (ms)
+  const topK = 10;                   // 展示前K名（排行榜长度）
+  const csvWorldCups = "../data/WorldCups.csv";   // 世界杯结果 CSV 路径（相对路径）
+  const csvPlayers   = "../data/WorldCupPlayers.csv"; // 球员 CSV 路径（用于示范联赛映射）
+
+  // 用于把 "Napoli (Italy)" -> "Italy"，再映射到联赛名；没命中时回退为国家本名
+  const leagues_map = new Map([
+    // ["England","Premier League"],
+    // ["Spain","La Liga"],
+    // ["Germany","Bundesliga"],
+    // ["Italy","Serie A"],
+    // ["France","Ligue 1"],
+  ]);
+  // ------------------------------------------------
+
+  // ---- SVG & 基础分组 ----
+  const svg = d3.select("#chart");                                     // 选择 SVG 容器
+  svg.selectAll("*").remove();                                          // 清空（确保重复运行不叠加）
+  const g = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+  // 主绘图分组，整体右移下移，留出边距用于轴与标题
+  const innerW = width  - margin.left - margin.right;                    // 内部绘图区宽
+  const innerH = height - margin.top  - margin.bottom;                   // 内部绘图区高
+
+  // 轴与网格（比例尺）
+  const x = d3.scaleLinear().range([0, innerW]);                         // x：线性刻度（wins -> 像素）
+  const y = d3.scaleBand().range([0, innerH]).padding(0.18);             // y：序数带状刻度（rank -> 像素高）
+
+  const xAxisG = g.append("g").attr("transform", `translate(0,${innerH})`).attr("class","axis");
+  // x 轴分组，放在底部
+  const yAxisG = g.append("g").attr("class","axis");                  // y 轴分组（左侧）
+
+  // 图层（分离矩形、文字、图片）
+  const barsLayer   = g.append("g").attr("class","bars");              // 条形图层
+  const labelsLayer = g.append("g").attr("class","labels");            // 标签图层（名称与数值）
+  const imagesLayer = g.append("g").attr("class","images");            // 预留图层（队旗/队徽）
+
+  // 大年份 Ticker（右上角）
+  const ticker = svg.append("text")
+    .attr("x", width - 12)
+    .attr("y", margin.top - 12)
+    .attr("class", "ticker")
+    .text("");
+
+  // 图例/副标题（静态文案）
+  d3.select("#subtitle").text("数据来源：WorldCups.csv横轴为累计夺冠次数（Wins），纵轴为国家/队伍（Winner）。");
+
+  // -------- 读取数据 --------
+  const worldCups = await d3.csv(csvWorldCups, d3.autoType);             // 读取世界杯 CSV，并自动类型转换（Year->number）
+  const players   = await d3.csv(csvPlayers);                             // 读取球员 CSV（示例用途）
+
+  // 提取 LeagueCountry / League（示例：从 Club 的括号中提取国家并做联赛映射）
+  for (const p of players) {
+    const m = /.*\(([^()]*)\)\s*$/.exec(String(p.Club ?? ""));         // 正则捕获最后一对括号内的内容
+    const league_country = m ? m[1].trim() : "";                          // 如果匹配成功，取括号内国家
+    const league = leagues_map.get(league_country) ?? league_country;      // 映射到联赛名；否则保留国家名
+    p.LeagueCountry = league_country;                                      // 写回派生列
+    p.League = league;                                                     // 写回派生列
+  }
+  // 你可以在控制台检查：
+  // console.table(players.slice(0,10).map(({Club, LeagueCountry, League}) => ({Club, LeagueCountry, League})));
+
+  // 校验/整理 world cup 数据（只保留 Year 与 Winner，按年份升序）
+  const data = worldCups
+    .filter(d => d.Year != null && d.Winner != null)
+    .map(d => ({Year: +d.Year, Winner: String(d.Winner)}))
+    .sort((a,b) => d3.ascending(a.Year, b.Year));
+
+  if (!data.length) {
+    throw new Error("all_world_cups@1.csv 为空或缺少 Year/Winner 列。");  // 安全检查：防止空数据
+  }
+
+  // 胜者全集与颜色刻度
+  const winners = Array.from(new Set(data.map(d => d.Winner)));           // 提取所有出现过的 Winner 去重
+  const color = d3.scaleOrdinal()
+    .domain(winners)
+    .range(d3.schemeTableau10.concat(d3.schemeSet3, d3.schemePaired).slice(0, winners.length));
+  // 类别色标：尽量给不同队伍不同颜色（从多套内置色板拼接）
+
+  // 初始状态 Map：{winner: {wins, rank, color}}
+  let current = new Map(winners.map((w,i) => [w, {wins: 0, rank: i, color: color(w)}]));
+  // 初始 wins 全为 0，rank 以初始索引占位，color 固定
+
+  // 更新排名函数：根据 wins 降序，ties 用字母序保证稳定
+  function updateRank(stateMap) {
+    const arr = Array.from(stateMap, ([k, v]) => ({team: k, wins: v.wins, color: v.color}));
+    arr.sort((a,b) => d3.descending(a.wins, b.wins) || d3.ascending(a.team, b.team));
+    arr.forEach((d, i) => {
+      stateMap.get(d.team).rank = i;                                      // 回写排名
+    });
+  }
+
+  // 初始轴域：先给一个最小范围，便于首帧渲染
+  x.domain([0, 1]);
+  y.domain(d3.range(topK).map(String));
+  xAxisG.transition().call(d3.axisBottom(x).ticks(5).tickSizeOuter(0));
+  yAxisG.transition().call(d3.axisLeft(d3.scaleBand().range([0, innerH]).domain([]))).selectAll("text").remove();
+  // y 轴文本先清空（我们用条形上的文本表示）
+
+  // 一次性渲染函数群（与原代码结构相对应）
+  function updateBars(state, t) {
+    // 取前 topK
+    const top = Array.from(state, ([team, v]) => ({team, ...v}))
+      .filter(d => d.rank < topK)
+      .sort((a,b) => d3.ascending(a.rank, b.rank));
+
+    // 轴域更新：根据当前前 K 的最大 wins 动态扩展 x 轴上限
+    const xmax = d3.max(top, d => d.wins) ?? 1;
+    x.domain([0, Math.max(1, xmax + 0.5)]);
+    xAxisG.transition(t).call(d3.axisBottom(x).ticks(5).tickSizeOuter(0));
+
+    // y 以排名顺序定位（队名作为 band 的 domain）
+    y.domain(top.map(d => d.team));
+
+    const sel = barsLayer.selectAll("rect").data(top, d => d.team);      // key 为 team，保证稳定过渡
+
+    sel.join(
+      enter => enter.append("rect")
+        .attr("x", 0)
+        .attr("y", d => y(d.team))
+        .attr("height", y.bandwidth())
+        .attr("rx", 8).attr("ry", 8)                                   // 圆角矩形
+        .attr("width", 0)                                               // 初始宽度为 0（动画从 0 到目标值）
+        .attr("fill", d => d.color)
+        .call(enter => enter.transition(t).attr("width", d => x(d.wins))),
+      update => update
+        .call(update => update.transition(t)
+          .attr("y", d => y(d.team))
+          .attr("height", y.bandwidth())
+          .attr("width", d => x(d.wins))
+        ),
+      exit => exit
+        .call(exit => exit.transition(t).attr("width", 0).remove())      // 退场动画：宽度收回到 0
+    );
+  }
+
+  function updateLabels(state, year, t) {
+    const top = Array.from(state, ([team, v]) => ({team, ...v}))
+      .filter(d => d.rank < topK)
+      .sort((a,b) => d3.ascending(a.rank, b.rank));
+
+    // 国家名（贴在条形左内侧）
+    const nameSel = labelsLayer.selectAll("text.label").data(top, d => d.team);
+    nameSel.join(
+      enter => enter.append("text")
+        .attr("class","label")
+        .attr("x", 6)
+        .attr("y", d => y(d.team) + y.bandwidth()/2)
+        .attr("dy", "0.35em")
+        .text(d => d.team)
+        .attr("opacity", 0)
+        .call(enter => enter.transition(t).attr("opacity", 1)
+          .attr("y", d => y(d.team) + y.bandwidth()/2)
+        ),
+      update => update
+        .call(update => update.transition(t).attr("y", d => y(d.team) + y.bandwidth()/2)),
+      exit => exit.call(exit => exit.transition(t).attr("opacity",0).remove())
+    );
+
+    // 数值（贴在条形右侧）
+    const valueSel = labelsLayer.selectAll("text.value").data(top, d => d.team);
+    valueSel.join(
+      enter => enter.append("text")
+        .attr("class","value")
+        .attr("x", d => x(d.wins) + 6)
+        .attr("y", d => y(d.team) + y.bandwidth()/2)
+        .attr("dy", "0.35em")
+        .text(d => d.wins)
+        .attr("opacity", 0)
+        .call(enter => enter.transition(t).attr("opacity", 1)
+          .tween("text", function(d){
+            const that = this;
+            const i = d3.interpolateNumber(+that.textContent || 0, d.wins); // 文本数值平滑过渡
+            return s => that.textContent = d3.format("d")(i(s));
+          })
+          .attr("x", d => x(d.wins) + 6)
+          .attr("y", d => y(d.team) + y.bandwidth()/2)
+        ),
+      update => update
+        .call(update => update.transition(t)
+          .tween("text", function(d){
+            const that = this;
+            const i = d3.interpolateNumber(+that.textContent || 0, d.wins); // 更新时也做数字动画
+            return s => that.textContent = d3.format("d")(i(s));
+          })
+          .attr("x", d => x(d.wins) + 6)
+          .attr("y", d => y(d.team) + y.bandwidth()/2)
+        ),
+      exit => exit.call(exit => exit.transition(t).attr("opacity", 0).remove())
+    );
+
+    // 年份 ticker（右上角数字逐帧插值）
+    ticker.transition(t).tween("text", function(){
+      const i = d3.interpolateNumber(+this.textContent || data[0].Year, year);
+      return s => this.textContent = d3.format("d")(i(s));
+    });
+  }
+
+  // 预留：如你有队旗/队徽 URL 映射，可在此加入 <image> 元素
+  // const logoMap = new Map([ ["Brazil","...png"], ... ]);
+  function updateImages(state, t) {
+    // 预留空实现：未来可在 imagesLayer 中渲染队徽/国旗
+  }
+
+  // 画一次空图（初始化首帧）
+  updateRank(current);                                                    // 先根据初始状态标注 rank
+  const t0 = svg.transition().duration(1);                                // 一次极短的过渡，避免闪烁
+  updateBars(current, t0);                                                // 绘制空条
+  updateLabels(current, data[0].Year, t0);                                // 绘制空标签与初始年份
+  updateImages(current, t0);                                              // 预留（无操作）
+
+  // 逐年动画：遍历每条记录（每一届世界杯）
+  for (const d of data) {
+    const t = svg.transition().duration(duration).ease(d3.easeCubicInOut); // 为这一帧定义统一过渡
+
+    // 计算下一帧的状态：对应年份的 Winner 累计 +1
+    const next = new Map(current);
+    next.get(d.Winner).wins += 1;
+
+    // 根据新状态更新排名并渲染
+    updateRank(next);
+    updateBars(next, t);
+    updateLabels(next, d.Year, t);
+    updateImages(next, t);
+
+    // 等待当前过渡结束，再进行下一年（保证串行动画）
+    await t.end();
+    current = next;   // 推进状态机
+  }
+
+  // 首尾坐标轴绘制（收尾：确保坐标轴是最新的）
+  xAxisG.call(d3.axisBottom(x).ticks(5).tickSizeOuter(0));
+  yAxisG.call(d3.axisLeft(d3.scaleBand().range([0, innerH]).domain([]))).selectAll("text").remove();
+})();
+</script>

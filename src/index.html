@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Plotly 3D 折线图（按国家分组：Year × Attendance × GoalsScored）</title>
+<style>
+  :root{ --bg:#f7f7f8; --card:#fff; --fg:#111; --muted:#666; }
+  html,body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial}
+  .wrap{max-width:1100px;margin:0 auto;padding:16px}
+  .panel{background:var(--card);border:1px solid #ececf1;border-radius:12px;padding:12px}
+  .controls{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+  .controls label{font-size:14px;color:#333;display:flex;gap:8px;align-items:center}
+  select, input[type="text"]{padding:6px 8px;border:1px solid #ddd;border-radius:8px;background:#fff}
+  .hint{color:var(--muted);font-size:12px}
+  #chart{width:100%;height:720px}
+  .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>3D Line Chart（World Cups）</h1>
+  <p class="hint">
+    数据来源：<code>WorldCups.csv</code>。
+    代码按 <code>Country</code> 分组；如果你的 CSV 没有该列，本示例会自动回退为 <code>Winner</code> 或 <code>Host</code>。
+  </p>
+
+  <div class="panel">
+    <div class="controls">
+      <!-- 对应 Observable 的 viewof className，下拉项来自你给的数组 -->
+      <label>className
+        <select id="className">
+          <option>AM2</option>
+          <option>FED2</option>
+          <option>FED1</option>
+          <option>UNKNOWN</option>
+          <option>AM1</option>
+          <option>CI1</option>
+        </select>
+      </label>
+
+      <!-- 可选：让你自定义用于“国家分组”的列名（默认 Country→Winner→Host） -->
+      <label>分组列（国家）
+        <input id="groupCol" type="text" value="Country" />
+      </label>
+
+      <!-- 可选：数据文件名，便于你换表 -->
+      <label>CSV 文件名
+        <input id="csvName" type="text" value="../data/WorldCups.csv" />
+      </label>
+
+      <button id="reload">重新加载</button>
+      <span class="hint">若 CSV 无 <code>Class</code>/<code>className</code> 列，则 className 选择不会过滤。</span>
+    </div>
+
+    <div id="chart"></div>
+  </div>
+</div>
+
+<!-- 依赖：Plotly、D3、Lodash（与 Observable 保持一致） -->
+<script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<script src="https://cdn.jsdelivr.net/npm/lodash@4.17.21/lodash.min.js"></script>
+
+<script>
+;(() => {
+  /************************************************************
+   * 1) 配置区（可按需修改）
+   ************************************************************/
+  // 外部颜色 JSON（与你的 Observable 一致）
+  const COLORS_JSON_URL = "https://gist.githubusercontent.com/ezzaouia/9c8e85f86c77f5e1dd887e69205cbad7/raw/b68552b070162ee7fa14ba4cb3a120b53fad8ef0/colors.json";
+
+  // 基础布局（你可改标题、尺寸、背景等）
+  function makeLayout(){
+    return {
+      title: '3D Line Chart · Year × Attendance × GoalsScored',
+      // Plotly 的响应式通常靠容器尺寸，这里固定高度，宽度随容器
+      autosize: true,
+      margin: {l:0, r:0, t:60, b:0},
+      scene: {
+        xaxis: {title: 'Year', showspikes: true, backgroundcolor:'rgba(0,0,0,0)'},
+        yaxis: {title: 'Attendance', showspikes: true, backgroundcolor:'rgba(0,0,0,0)'},
+        zaxis: {title: 'GoalsScored', showspikes: true, backgroundcolor:'rgba(0,0,0,0)'}
+      },
+      legend: {orientation: 'h', y: -0.08},
+      paper_bgcolor: 'rgba(0,0,0,0)',
+      plot_bgcolor: 'rgba(0,0,0,0)'
+    };
+  }
+
+  /************************************************************
+   * 2) DOM 引用
+   ************************************************************/
+  const chartEl    = document.querySelector('#chart');
+  const classEl    = document.querySelector('#className');
+  const groupColEl = document.querySelector('#groupCol');
+  const csvNameEl  = document.querySelector('#csvName');
+  const reloadBtn  = document.querySelector('#reload');
+
+  /************************************************************
+   * 3) 工具函数：加载颜色、CSV、数据预处理
+   ************************************************************/
+  // 加载颜色数组，并返回一个序数比例尺（Ordinal）
+  async function loadColorScale(){
+    // 远程 JSON 返回类似 ["#aabbcc","#..."] 的数组
+    const colors = await d3.json(COLORS_JSON_URL);
+    return d3.scaleOrdinal().range(colors);
+  }
+
+  // 尝试解析为数值；若非法则返回 null（Plotly 对 null 会跳过）
+  /*function toNumber(x){
+    const v = +x;
+    return Number.isFinite(v) ? v : null;
+  }*/
+  function toNumber(x){
+  if (x == null) return null;
+  let s = String(x).trim();
+
+  // 先去掉逗号千位
+  s = s.replace(/,/g, '');
+
+  // 如果是纯“千位点号”格式（如 590.549 或 12.345.678），而且没有小数意义
+  // 则把点号视为千位分隔符去掉
+  if (/^\d{1,3}(\.\d{3})+$/.test(s)) {
+    s = s.replace(/\./g, '');
+  }
+
+  const v = Number(s);
+  return Number.isFinite(v) ? v : null;
+}
+
+  // 选择“国家分组列”：优先 groupColEl 的值，否则回退 Country → Winner → Host
+  function pickCountryField(rows){
+    return 'Winner';
+  }
+
+  // （可选）按 className 做过滤：如果数据里有 Class 或 className 列才会生效
+  function filterByClass(rows){
+    const selected = classEl.value;
+    const hasClass     = rows.length && Object.hasOwn(rows[0], 'Class');
+    const hasClassName = rows.length && Object.hasOwn(rows[0], 'className');
+    if(!hasClass && !hasClassName) return rows; // 无该列则跳过过滤
+
+    const key = hasClass ? 'Class' : 'className';
+    return rows.filter(r => String(r[key]).trim() === selected);
+  }
+
+  // 把二维表 rows 转为按“国家”分组的 traces（与原 Observable 的 mapper 等价）
+  function buildTraces(rows, countryField, cScale){
+    // 先按国家分组（lodash 的 groupBy 与 Observable 对齐）
+    const group = _.groupBy(rows, r => String(r[countryField]).trim());
+
+    // 把每个国家的一组行，映射为一个 Plotly scatter3d trace
+    const traces = _.chain(group).map(uarray => {
+      // 等价于：const getUser = ua => _.chain(ua).first().get('Country').value();
+      const countryName = String(_.get(_.first(uarray), countryField, '')).trim();
+
+      return {
+        name: countryName,           // 图例项
+        type: 'scatter3d',
+        mode: 'lines',               // 折线（如果想显示点，改为 'lines+markers'）
+        // 线条样式
+        line: {
+          color: cScale(countryName),
+          width: 2
+        },
+        // 标记（点）样式：如果用 'lines+markers' 会生效
+        marker: {
+          color: cScale(countryName),
+          size: 3,
+          symbol: 'circle',
+          line: { color: cScale(countryName), width: 0 }
+        },
+        // 轴向数据：与原代码一一对应
+        x: uarray.map(d => toNumber(d.Year)),          // time → Year
+        y: uarray.map(d => toNumber(d.Attendance)),    // score → Attendance
+        z: uarray.map(d => toNumber(d.GoalsScored)),   // session → GoalsScored
+
+        // 提示信息（可自定义；下方注释中有替换指南）
+        hovertemplate: `
+<b>${countryName}</b><br>
+Year: %{x}<br>
+Attendance: %{y:,}<br>
+Goals: %{z}<extra></extra>`
+      };
+    }).value();
+
+    return traces;
+  }
+
+  /************************************************************
+   * 4) 主流程：加载 → 过滤 → 分组 → 绘图
+   ************************************************************/
+  let colorScale = null;     // 复用颜色比例尺
+  let currentData = [];      // 原始数据缓存（方便反复筛选不必重载 CSV）
+
+  async function loadAll(){
+    // 1) 加载颜色比例尺（只需一次；若你想刷新颜色就改成每次都调用）
+    colorScale = colorScale || await loadColorScale();
+
+    // 2) 加载 CSV（注意：字段名区分大小写）
+    const rows = await d3.csv('worldcup/WorldCups.csv');  // 注意正斜杠
+
+
+    // 3) 缓存原始数据；你也可以在这里做字段重命名/数值转换
+    currentData = rows;
+
+    // 4) 初次渲染
+    render();
+  }
+
+  function render(){
+    if(!currentData.length) return;
+
+    // a) 可选过滤（按 className；只有当数据里有 Class / className 列时才会生效）
+    const filtered = filterByClass(currentData);
+
+    // b) 选择“国家分组列”（优先取输入框；否则自动 Country → Winner → Host）
+    const countryField = pickCountryField(filtered);
+
+    // c) 按国家 + 年份升序排序，保证折线有序（尤其是某些 CSV 年份不是预排好的情况）
+    const sorted = _.sortBy(filtered, d => +d.Year || 0);
+
+    // d) 构建 3D 折线 traces（每个国家一条）
+    const traces = buildTraces(sorted, countryField, colorScale);
+
+    // e) 基础布局（你可以在 makeLayout() 中自定义）
+    const layout = makeLayout();
+
+    // f) 绘制：第一次用 newPlot，之后用 react (更高效)
+    if(!render._plotted){
+      Plotly.newPlot(chartEl, traces, layout, {displaylogo:false,responsive:true});
+      render._plotted = true;
+    }else{
+      Plotly.react(chartEl, traces, layout, {displaylogo:false,responsive:true});
+    }
+  }
+
+  /************************************************************
+   * 5) 事件：下拉与输入变化，触发重绘 / 重载
+   ************************************************************/
+  classEl.addEventListener('change', render);
+  groupColEl.addEventListener('change', render);
+  reloadBtn.addEventListener('click', loadAll);
+  window.addEventListener('resize', () => Plotly.Plots.resize(chartEl));
+
+  // 首次启动
+  loadAll();
+
+  /************************************************************
+   * 6) 微调指南（就地说明）
+   ************************************************************/
+  /**
+   * A. 改颜色：
+   *   - 方案1（推荐）：修改 COLORS_JSON_URL 指向你自己的颜色数组 JSON。
+   *   - 方案2：不想请求远程？把 loadColorScale 改成：
+   *       const colors = ["#6e40aa","#963db3", ...]; // 你的颜色数组
+   *       return d3.scaleOrdinal().range(colors);
+   *
+   * B. 改折线为“点+线”：
+   *   - 在 buildTraces() 里把 mode: 'lines' 改为 'lines+markers'
+   *   - 同时可把 marker.size 调大（如 5~8）
+   *
+   * C. 自定义 hover 提示：
+   *   - 修改 hovertemplate 字符串，例如增加其它列：
+   *       hovertemplate: `
+   *       <b>${countryName}</b><br>
+   *       Year: %{x}<br>
+   *       Attendance: %{y:,}<br>
+   *       Goals: %{z}<br>
+   *       Host: %{customdata[0]}<extra></extra>`
+   *     并在 trace 上补 customdata: uarray.map(d=>[d.Host])
+   *
+   * D. 修改“国家分组列”默认逻辑：
+   *   - 想固定用 Winner 分组：把 pickCountryField() 的返回值直接改为 'Winner'
+   *
+   * E. 如果你的 CSV 与示例列名不同：
+   *   - 在 buildTraces() 的 x/y/z 映射中替换成你的列名，如：
+   *       x: uarray.map(d => +d.year_num),
+   *       y: uarray.map(d => +d.att),
+   *       z: uarray.map(d => +d.goals),
+   *
+   * F. 想增加数据筛选控件（例如年份范围）：
+   *   - 在 .controls 里加一个范围输入，然后在 render() 前对 currentData 进行 filter 后再 buildTraces。
+   */
+})();
+</script>
+</body>
+</html>

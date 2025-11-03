@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>可滚动展示 — bar / pie / gdp / pic / line</title>
+  <style>
+    :root{
+      --bg:#0f172a;          /* slate-900 */
+      --fg:#e5e7eb;          /* gray-200 */
+      --muted:#94a3b8;       /* slate-400 */
+      --accent:#38bdf8;      /* sky-400 */
+      --dot:#334155;         /* slate-700 */
+      --card:#111827;        /* gray-900 */
+      --border:#1f2937;      /* gray-800 */
+    }
+    html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font-family:ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial}
+
+    /* Scroll container */
+    .snap-wrapper{
+      height:100vh;
+      overflow-y:scroll;
+      scroll-snap-type:y mandatory;
+      scroll-behavior:smooth;
+    }
+    section.page{
+      position:relative;
+      height:100vh;
+      scroll-snap-align:start;
+      display:grid; 
+      grid-template-rows:auto 1fr auto;
+      background:linear-gradient(180deg, #0f172a 0%, #0b1220 60%, #04070d 100%);
+      border-bottom:1px solid var(--border);
+    }
+    header{
+      display:flex;align-items:center;justify-content:space-between;gap:12px;
+      padding:14px 18px; background:rgba(17,24,39,.6); backdrop-filter:blur(6px);
+      border-bottom:1px solid var(--border);
+    }
+    header .title{font-weight:700;letter-spacing:.3px}
+    header .hint{color:var(--muted);font-size:13px}
+
+    .frame-wrap{position:relative; height:100%;}
+    iframe.demo{
+      width:100%; height:100%; border:0; background:var(--card);
+    }
+    .loading{
+      position:absolute; inset:0; display:grid; place-items:center; pointer-events:none;
+      color:var(--muted); font-size:14px; letter-spacing:.2px;
+    }
+
+    footer{
+      padding:10px 18px; font-size:12px; color:var(--muted);
+      display:flex; align-items:center; justify-content:space-between; gap:10px;
+    }
+    footer a{color:var(--accent); text-decoration:none}
+
+    /* Dots navigation */
+    .dots{
+      position:fixed; right:14px; top:50%; transform:translateY(-50%);
+      display:flex; flex-direction:column; gap:10px; z-index:10;
+    }
+    .dots button{
+      width:10px;height:10px;border-radius:999px;border:0;cursor:pointer;
+      background:var(--dot); opacity:.6; transition:opacity .2s, transform .2s;
+      outline:none; box-shadow:0 0 0 1px #0006 inset;
+    }
+    .dots button.active{background:var(--accent); opacity:1; transform:scale(1.1)}
+    .dots button:focus-visible{box-shadow:0 0 0 2px var(--accent)}
+
+    /* Small screens */
+    @media (max-width: 640px){
+      header{padding:12px}
+      .dots{right:8px}
+    }
+  </style>
+</head>
+<body>
+  <div class="snap-wrapper" id="snap">
+
+    <!-- Page 1: bar.html -->
+    <section class="page" id="bar" data-src="src/bar.html">
+      <header>
+        <div class="title">bar.html</div>
+        <div class="hint">向下滚动 / 鼠标滚轮查看下一个</div>
+      </header>
+      <div class="frame-wrap">
+        <div class="loading">正在加载 bar.html …</div>
+        <iframe class="demo" title="bar demo" loading="lazy"></iframe>
+      </div>
+      <footer>
+        <span>路径：<code>src/bar.html</code></span>
+        <a href="src/bar.html" target="_blank" rel="noopener">在新窗口打开</a>
+      </footer>
+    </section>
+
+    <!-- Page 2: pie.html -->
+    <section class="page" id="pie" data-src="src/pie.html">
+      <header>
+        <div class="title">pie.html</div>
+        <div class="hint">滚动继续</div>
+      </header>
+      <div class="frame-wrap">
+        <div class="loading">正在加载 pie.html …</div>
+        <iframe class="demo" title="pie demo" loading="lazy"></iframe>
+      </div>
+      <footer>
+        <span>路径：<code>src/pie.html</code></span>
+        <a href="src/pie.html" target="_blank" rel="noopener">在新窗口打开</a>
+      </footer>
+    </section>
+
+    <!-- Page 3: gdp.html -->
+    <section class="page" id="gdp" data-src="src/gdp.html">
+      <header>
+        <div class="title">gdp.html</div>
+        <div class="hint">滚动继续</div>
+      </header>
+      <div class="frame-wrap">
+        <div class="loading">正在加载 gdp.html …</div>
+        <iframe class="demo" title="gdp demo" loading="lazy"></iframe>
+      </div>
+      <footer>
+        <span>路径：<code>src/gdp.html</code></span>
+        <a href="src/gdp.html" target="_blank" rel="noopener">在新窗口打开</a>
+      </footer>
+    </section>
+
+    <!-- Page 4: pic.html -->
+    <section class="page" id="pic" data-src="src/pic.html">
+      <header>
+        <div class="title">pic.html</div>
+        <div class="hint">滚动继续</div>
+      </header>
+      <div class="frame-wrap">
+        <div class="loading">正在加载 pic.html …</div>
+        <iframe class="demo" title="pic demo" loading="lazy"></iframe>
+      </div>
+      <footer>
+        <span>路径：<code>src/pic.html</code></span>
+        <a href="src/pic.html" target="_blank" rel="noopener">在新窗口打开</a>
+      </footer>
+    </section>
+
+    <!-- Page 5: line.html -->
+    <section class="page" id="line" data-src="src/line.html">
+      <header>
+        <div class="title">line.html</div>
+        <div class="hint">滚动继续</div>
+      </header>
+      <div class="frame-wrap">
+        <div class="loading">正在加载 line.html …</div>
+        <iframe class="demo" title="line demo" loading="lazy"></iframe>
+      </div>
+      <footer>
+        <span>路径：<code>src/line.html</code></span>
+        <a href="src/line.html" target="_blank" rel="noopener">在新窗口打开</a>
+      </footer>
+    </section>
+
+  </div>
+
+  <!-- Right-side dots navigation -->
+  <nav class="dots" aria-label="Sections">
+    <button data-target="#bar" title="bar"></button>
+    <button data-target="#pie" title="pie"></button>
+    <button data-target="#gdp" title="gdp"></button>
+    <button data-target="#pic" title="pic"></button>
+    <button data-target="#line" title="line"></button>
+  </nav>
+
+  <script>
+    // 1) Lazy-load each iframe when its section first becomes visible
+    const pages = document.querySelectorAll('section.page');
+    const loadIframe = (section) => {
+      const frame = section.querySelector('iframe.demo');
+      const url = section.getAttribute('data-src');
+      if (!frame || frame.src) return; // already loaded
+      frame.src = url;
+      const loading = section.querySelector('.loading');
+      if (loading) {
+        const onDone = () => loading.style.display = 'none';
+        frame.addEventListener('load', onDone, { once: true });
+        // Fallback timeout in case 'load' doesn't fire (rare)
+        setTimeout(onDone, 2500);
+      }
+    };
+
+    const io = new IntersectionObserver((entries)=>{
+      entries.forEach(e=>{
+        if(e.isIntersecting){
+          loadIframe(e.target);
+          // update hash
+          history.replaceState(null, '', '#' + e.target.id);
+          // update dots
+          updateDots('#'+e.target.id);
+        }
+      })
+    },{threshold:0.55});
+
+    pages.forEach(p=>io.observe(p));
+
+    // 2) Dots navigation
+    const dotEls = Array.from(document.querySelectorAll('.dots button'));
+    function updateDots(hash){
+      dotEls.forEach(btn=>{
+        btn.classList.toggle('active', btn.dataset.target === hash);
+      });
+    }
+    dotEls.forEach(btn=>{
+      btn.addEventListener('click', ()=>{
+        const target = document.querySelector(btn.dataset.target);
+        if(target){ target.scrollIntoView({behavior:'smooth'}); }
+      });
+    });
+
+    // 3) If page opened with a hash, scroll to it and eager-load it
+    window.addEventListener('load', ()=>{
+      const hash = location.hash;
+      if(hash){
+        const target = document.querySelector(hash);
+        if(target){ target.scrollIntoView({behavior:'smooth'}); loadIframe(target); updateDots(hash); return; }
+      }
+      // otherwise, ensure the first one loads
+      loadIframe(document.getElementById('bar'));
+      updateDots('#bar');
+    });
+
+    // 4) Keyboard navigation (PgUp/PgDn, ArrowUp/ArrowDown)
+    document.addEventListener('keydown', (e)=>{
+      const keys = ['PageDown','ArrowDown','PageUp','ArrowUp',' '];
+      if(!keys.includes(e.key)) return;
+      const current = [...pages].find(p=>{
+        const r = p.getBoundingClientRect();
+        return r.top >= -10 && r.top < innerHeight/2;
+      }) || pages[0];
+      const idx = [...pages].indexOf(current);
+      if(['PageDown','ArrowDown',' '].includes(e.key)){
+        const next = pages[Math.min(idx+1, pages.length-1)];
+        next.scrollIntoView({behavior:'smooth'});
+      }else{
+        const prev = pages[Math.max(idx-1, 0)];
+        prev.scrollIntoView({behavior:'smooth'});
+      }
+    });
+  </script>
+</body>
+</html>
